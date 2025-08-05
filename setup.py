@@ -14,7 +14,7 @@ setup(
     description="Mixed-Frequency GARCH Models for Python",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/yourusername/mfgarch-python",
+    url="https://github.com/rmpig/mf-garch",
     packages=find_packages(),
     classifiers=[
         "Development Status :: 3 - Alpha",
