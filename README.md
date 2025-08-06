@@ -75,9 +75,6 @@ Where:
 - Pandas >= 1.3.0
 - Matplotlib >= 3.4.0
 
-## License
-
-MIT License
 
 ## References
 
