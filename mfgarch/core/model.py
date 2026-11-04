@@ -8,7 +8,7 @@ a fitted GARCH-MIDAS model with methods for prediction and visualization.
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from typing import Optional, Dict, Any, List, Union
+from typing import Optional, Dict, List, Union
 from scipy import stats
 
 
@@ -86,7 +86,8 @@ class MFGARCHModel:
         self.gamma = gamma
         self.variance_ratio = variance_ratio
         self.rob_std_err = rob_std_err or {}
-        
+        self.opg_std_err = {}
+
         # Store additional attributes
         for key, value in kwargs.items():
             setattr(self, key, value)
@@ -98,30 +99,39 @@ class MFGARCHModel:
         """Create summary statistics DataFrame"""
         param_names = list(self.params.keys())
         estimates = list(self.params.values())
-        
-        # Standard errors (use robust if available, otherwise use NaN)
+
+        # Standard errors (use robust sandwich errors if available)
         std_errors = [self.rob_std_err.get(name, np.nan) for name in param_names]
-        
-        # t-statistics and p-values
-        t_stats = []
-        p_values = []
-        
-        for est, se in zip(estimates, std_errors):
-            if not np.isnan(se) and se > 0:
+        opg_errors = [self.opg_std_err.get(name, np.nan) for name in param_names]
+
+        dof = max(len(self.df_fitted) - len(param_names), 1)
+
+        def t_and_p(est, se):
+            if se is not None and np.isfinite(se) and se > 0:
                 t_stat = est / se
-                p_val = 2 * (1 - stats.t.cdf(abs(t_stat), df=len(self.df_fitted) - len(param_names)))
-            else:
-                t_stat = np.nan
-                p_val = np.nan
+                p_val = 2 * (1 - stats.t.cdf(abs(t_stat), df=dof))
+                return t_stat, p_val
+            return np.nan, np.nan
+
+        t_stats, p_values = [], []
+        opg_t, opg_p = [], []
+        for est, se, se_opg in zip(estimates, std_errors, opg_errors):
+            t_stat, p_val = t_and_p(est, se)
             t_stats.append(t_stat)
             p_values.append(p_val)
-        
+            t_opg, p_opg = t_and_p(est, se_opg)
+            opg_t.append(t_opg)
+            opg_p.append(p_opg)
+
         self.summary_df = pd.DataFrame({
             'Parameter': param_names,
             'Estimate': estimates,
             'Std_Error': std_errors,
             't_Statistic': t_stats,
-            'p_Value': p_values
+            'p_Value': p_values,
+            'OPG_Std_Error': opg_errors,
+            'OPG_t_Statistic': opg_t,
+            'OPG_p_Value': opg_p,
         })
     
     def __repr__(self) -> str:
@@ -142,7 +152,7 @@ class MFGARCHModel:
         output.append(f"Asymmetric GARCH: {self.gamma}")
         output.append(f"Log-likelihood: {self.llh:.4f}")
         output.append(f"BIC: {self.bic:.4f}")
-        if self.variance_ratio:
+        if self.variance_ratio is not None and np.isfinite(self.variance_ratio):
             output.append(f"Variance ratio: {self.variance_ratio:.4f}")
         output.append("")
         output.append("Parameter Estimates:")
@@ -165,7 +175,8 @@ class MFGARCHModel:
         if self.K == 0:
             # Simple GARCH plot
             fig, ax = plt.subplots(figsize=figsize)
-            dates = self.df_fitted.index if hasattr(self.df_fitted.index, 'date') else range(len(self.df_fitted))
+            dates = (self.df_fitted['date'] if 'date' in self.df_fitted.columns
+                     else range(len(self.df_fitted)))
             ax.plot(dates, np.sqrt(self.g), 'b-', label='sqrt(g)')
             ax.set_xlabel('Time')
             ax.set_ylabel('Volatility')
@@ -212,74 +223,98 @@ class MFGARCHModel:
         
         plt.show()
     
-    def predict(self, 
+    def predict(self,
                 horizon: Union[int, List[int]] = 10,
                 fcts_tau: Optional[np.ndarray] = None,
                 y_last: Optional[float] = None,
                 cond_var: Optional[float] = None,
                 cond_tau: Optional[float] = None) -> np.ndarray:
         """
-        Generate multi-step ahead forecasts
-        
+        Generate multi-step ahead variance forecasts
+
+        The short-term component follows
+
+            g_{t+1} = omega + (alpha + gamma * 1[z_t < 0]) * z_t^2 + beta * g_t
+            g_{t+h} = omega + phi^(h-1) * (g_{t+1} - omega),  phi = alpha + beta + gamma/2
+
+        and the variance forecast is tau_{t+h} * g_{t+h}.
+
         Parameters:
-            horizon: Forecast horizon(s)
-            fcts_tau: Forecasts of long-term component (optional)
+            horizon: Forecast horizon(s), starting at 1
+            fcts_tau: Forecasts of the long-term component tau (optional). If
+                not supplied, tau is held at its last observed value.
             y_last: Last observed return (optional)
-            cond_var: Conditional variance for initialization (optional)
-            cond_tau: Conditional tau for initialization (optional)
-            
+            cond_var: Last observed short-term component g (optional)
+            cond_tau: Last observed long-term component tau (optional)
+
         Returns:
             Array of variance forecasts
         """
-        if isinstance(horizon, int):
-            horizon = list(range(1, horizon + 1))
-        
-        # Initialize values
+        if isinstance(horizon, (int, np.integer)):
+            if int(horizon) < 1:
+                raise ValueError("Forecast horizons start at 1.")
+            horizon = list(range(1, int(horizon) + 1))
+        else:
+            horizon = [int(h) for h in horizon]
+
+        if len(horizon) == 0:
+            raise ValueError("Forecast horizons start at 1.")
+        if min(horizon) < 1:
+            raise ValueError("Forecast horizons start at 1.")
+
+        max_h = max(horizon)
+
         if cond_var is None:
-            cond_var = self.g[-1]
-        
+            cond_var = float(self.g[-1])
+
         if cond_tau is None:
-            cond_tau = self.tau[-1]
-            
+            cond_tau = float(self.tau[-1])
+
         if fcts_tau is None:
-            # Use last tau value as forecast (can be improved)
-            fcts_tau = np.full(max(horizon), cond_tau)
-        
+            fcts_tau = np.full(max_h, cond_tau)
+        else:
+            fcts_tau = np.asarray(fcts_tau, dtype=float).ravel()
+            if len(fcts_tau) < max_h:
+                raise ValueError(
+                    "fcts_tau has %d entries but horizon %d was requested."
+                    % (len(fcts_tau), max_h)
+                )
+
         if y_last is None:
-            y_last = self.df_fitted[self.y].iloc[-1]
-        
-        # Get parameters
-        mu = self.params.get('mu', 0)
+            y_last = float(self.df_fitted[self.y].iloc[-1])
+
+        mu = self.params.get('mu', 0.0)
         alpha = self.params['alpha']
-        beta = self.params['beta'] 
-        gamma = self.params.get('gamma', 0)
-        
-        # Calculate omega (unconditional variance parameter)
-        omega = 1 - alpha - beta - gamma/2
-        
-        # Generate forecasts
+        beta = self.params['beta']
+        gamma = self.params.get('gamma', 0.0)
+
+        persistence = alpha + beta + gamma / 2.0
+
+        # Level of g: 1 when tau carries the variance level (K > 0), the
+        # sample variance for a plain GARCH (K = 0).
+        level = getattr(self, 'variance_scale', None)
+        if level is None:
+            level = 1.0 if self.K > 0 else float(np.mean(self.g))
+        omega = level * (1.0 - persistence)
+
+        # Standardized last return and the one-step ahead g
+        z_last = (y_last - mu) / np.sqrt(cond_tau)
+        z_sq = z_last ** 2
+
+        if z_last < 0:
+            g_next = omega + (alpha + gamma) * z_sq + beta * cond_var
+        else:
+            g_next = omega + alpha * z_sq + beta * cond_var
+
         forecasts = []
-        current_g = cond_var
-        current_ret = (y_last - mu) / np.sqrt(cond_tau)
-        
         for h in horizon:
             if h == 1:
-                # One-step ahead forecast
-                if current_ret >= 0:
-                    next_g = omega + alpha * current_ret**2 + beta * current_g
-                else:
-                    next_g = omega + alpha * current_ret**2 + gamma * current_ret**2 + beta * current_g
+                g_h = g_next
             else:
-                # Multi-step ahead: converges to unconditional variance
-                next_g = omega + (alpha + gamma/2 + beta)**(h-1) * (current_g - omega) + omega
-            
-            forecast_var = fcts_tau[h-1] * next_g
-            forecasts.append(forecast_var)
-            
-            # Update for next iteration
-            current_g = next_g
-            current_ret = 0  # Expected return is zero
-        
+                g_h = omega + persistence ** (h - 1) * (g_next - omega)
+
+            forecasts.append(fcts_tau[h - 1] * g_h)
+
         return np.array(forecasts)
     
     def residuals(self, standardized: bool = True) -> np.ndarray:

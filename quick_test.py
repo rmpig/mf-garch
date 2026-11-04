@@ -1,222 +1,196 @@
 #!/usr/bin/env python3
 """
-Quick Test Script for mfGARCH Package
+Quick smoke test for the mfGARCH package.
 
-This script performs a quick test of the basic functionality
-to ensure the package is working correctly.
+This script checks the most important entry points and runs one small
+end-to-end estimation. It prints plain ASCII so that it also works in a
+Windows console with the default code page.
+
+Usage:
+    python quick_test.py
+
+Exit code 0 means everything passed. The full test-suite lives in
+``tests/test_basic.py`` and is run with ``python -m unittest discover -s tests``.
 """
 
-import sys
 import os
+import sys
+import traceback
+
 import numpy as np
 import pandas as pd
 
-# Add the package to Python path
+# Make sure the package is importable when the script is run from anywhere.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import matplotlib
+matplotlib.use("Agg")
+
+import mfgarch
+
+
+def _check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
 def test_imports():
-    """Test that basic imports work"""
-    print("Testing imports...")
-    
-    try:
-        from mfgarch.data.loader import create_sample_data, load_sample_data
-        print("✓ Data loader import successful")
-    except ImportError as e:
-        print(f"✗ Data loader import failed: {e}")
-        return False
-    
-    try:
-        from mfgarch.utils.weighting import calculate_phi, calculate_tau
-        print("✓ Weighting functions import successful")
-    except ImportError as e:
-        print(f"✗ Weighting functions import failed: {e}")
-        return False
-    
-    try:
-        from mfgarch.simulation.simulate import simulate_mfgarch, simulate_simple_garch
-        print("✓ Simulation functions import successful")
-    except ImportError as e:
-        print(f"✗ Simulation functions import failed: {e}")
-        return False
-    
-    try:
-        from mfgarch.utils.validation import validate_data
-        print("✓ Validation functions import successful")
-    except ImportError as e:
-        print(f"✗ Validation functions import failed: {e}")
-        return False
-    
-    return True
+    """Every public entry point must be importable."""
+    import mfgarch as mf
 
-
-def test_data_creation():
-    """Test data creation functionality"""
-    print("\nTesting data creation...")
-    
-    try:
-        from mfgarch.data.loader import create_sample_data
-        
-        # Test basic data creation
-        data = create_sample_data('basic', n_obs=100, seed=42)
-        assert isinstance(data, pd.DataFrame), "Data should be a DataFrame"
-        assert len(data) == 100, "Data should have 100 observations"
-        assert 'date' in data.columns, "Data should have date column"
-        assert 'return' in data.columns, "Data should have return column"
-        print("✓ Basic data creation successful")
-        
-        # Test data with covariate
-        data_cov = create_sample_data('with_covariate', n_obs=100, seed=42)
-        assert 'covariate' in data_cov.columns, "Data should have covariate column"
-        print("✓ Data with covariate creation successful")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Data creation failed: {e}")
-        return False
-
-
-def test_weighting_functions():
-    """Test weighting scheme calculations"""
-    print("\nTesting weighting functions...")
-    
-    try:
-        from mfgarch.utils.weighting import calculate_phi, calculate_tau
-        
-        # Test phi calculation
-        phi = calculate_phi(w1=1.0, w2=2.0, K=5)
-        assert len(phi) == 5, "Phi should have 5 elements"
-        assert abs(np.sum(phi) - 1.0) < 1e-10, "Phi should sum to 1"
-        assert np.all(phi >= 0), "All phi values should be non-negative"
-        print("✓ Phi calculation successful")
-        
-        # Test tau calculation
-        covariate = np.random.normal(0, 1, 100)
-        tau = calculate_tau(covariate, m=0.0, theta=0.1, w1=1.0, w2=2.0, K=5)
-        assert len(tau) == len(covariate), "Tau should have same length as covariate"
-        assert np.all(tau > 0), "All tau values should be positive"
-        print("✓ Tau calculation successful")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Weighting functions failed: {e}")
-        return False
-
-
-def test_simulation():
-    """Test simulation functionality"""
-    print("\nTesting simulation functions...")
-    
-    try:
-        from mfgarch.simulation.simulate import simulate_simple_garch, simulate_mfgarch
-        
-        # Test simple GARCH simulation
-        garch_data = simulate_simple_garch(n_obs=100, seed=42)
-        assert isinstance(garch_data, pd.DataFrame), "Should return DataFrame"
-        assert len(garch_data) == 100, "Should have 100 observations"
-        assert 'return' in garch_data.columns, "Should have return column"
-        assert 'g' in garch_data.columns, "Should have g column"
-        assert np.all(garch_data['g'] > 0), "All g values should be positive"
-        print("✓ Simple GARCH simulation successful")
-        
-        # Test GARCH-MIDAS simulation
-        midas_data = simulate_mfgarch(
-            n_days=100,
-            alpha=0.05,
-            beta=0.90,
-            gamma=0.05,
-            K=5,
-            seed=42
-        )
-        assert isinstance(midas_data, pd.DataFrame), "Should return DataFrame"
-        assert len(midas_data) == 100, "Should have 100 observations"
-        assert 'tau' in midas_data.columns, "Should have tau column"
-        assert np.all(midas_data['tau'] > 0), "All tau values should be positive"
-        print("✓ GARCH-MIDAS simulation successful")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Simulation failed: {e}")
-        return False
-
-
-def test_validation():
-    """Test data validation"""
-    print("\nTesting validation functions...")
-    
-    try:
-        from mfgarch.utils.validation import validate_data, validate_parameters
-        from mfgarch.data.loader import create_sample_data
-        
-        # Test data validation
-        data = create_sample_data('with_covariate', n_obs=100, seed=42)
-        validate_data(data, 'return', 'covariate', 'week')  # Should not raise
-        print("✓ Data validation successful")
-        
-        # Test parameter validation
-        valid_params = {'alpha': 0.05, 'beta': 0.90, 'gamma': 0.05}
-        validate_parameters(valid_params, gamma=True)  # Should not raise
-        print("✓ Parameter validation successful")
-        
-        return True
-        
-    except Exception as e:
-        print(f"✗ Validation failed: {e}")
-        return False
+    for name in (
+        "fit_mfgarch", "fit_simple_garch", "MFGARCHModel",
+        "create_sample_data", "load_sample_data", "list_datasets",
+        "simulate_mfgarch", "simulate_simple_garch",
+        "calculate_phi", "calculate_tau",
+    ):
+        _check(hasattr(mf, name), "mfgarch.%s is missing" % name)
 
 
 def test_package_structure():
-    """Test that package structure is correct"""
-    print("\nTesting package structure...")
-    
-    # Check that main package can be imported
+    """The package must import without printing warnings."""
+    _check(isinstance(mfgarch.__version__, str), "__version__ must be a string")
+    _check(len(mfgarch.__all__) >= 10, "__all__ looks truncated")
+
+
+def test_data_creation():
+    """The bundled datasets must have the documented columns."""
+    basic = mfgarch.create_sample_data("basic", n_obs=100, seed=42)
+    _check(len(basic) == 100, "basic sample must have 100 observations")
+    _check(pd.api.types.is_datetime64_any_dtype(basic["date"]),
+           "basic['date'] must be datetime")
+
+    cov = mfgarch.create_sample_data("with_covariate", n_obs=200, seed=42)
+    for column in ("covariate", "week", "tau_true", "g_true"):
+        _check(column in cov.columns, "with_covariate is missing %r" % column)
+
+    fin = mfgarch.load_sample_data("financial")
+    _check(len(fin) > 1000, "financial sample should be larger than 1000 rows")
+    for column in ("return", "nfci", "month"):
+        _check(column in fin.columns, "financial is missing %r" % column)
+
+
+def test_weighting_functions():
+    """Beta weights and tau must be well behaved."""
+    phi = mfgarch.calculate_phi(w1=1.0, w2=2.0, K=5)
+    _check(len(phi) == 5, "phi must have K elements")
+    _check(abs(float(np.sum(phi)) - 1.0) < 1e-10, "phi must sum to one")
+    _check(np.all(phi > 0), "all phi must be positive")
+
+    # tau is constant within a low-frequency period and only uses completed
+    # periods, so the first K periods are exp(m).
+    n_periods, low, K = 20, 5, 3
+    covariate = np.repeat(np.linspace(-1.0, 1.0, n_periods), low)
+    labels = np.repeat(np.arange(n_periods), low)
+    tau = mfgarch.calculate_tau(covariate, m=0.1, theta=0.5, w1=1.0, w2=2.0,
+                                K=K, low_freq=labels)
+    _check(len(tau) == len(covariate), "tau must have one value per observation")
+    _check(np.all(tau > 0), "all tau must be positive")
+    _check(np.allclose(tau[: K * low], np.exp(0.1)),
+           "the first K periods must use exp(m)")
+    per_period = pd.Series(tau).groupby(labels).nunique()
+    _check(int(per_period.max()) == 1, "tau must be constant within a period")
+
+
+def test_simulation():
+    """The simulation routines must be able to feed the estimator."""
+    simple = mfgarch.simulate_simple_garch(n_obs=120, seed=42)
+    _check(len(simple) == 120, "simple GARCH must return n_obs rows")
+    _check("g_true" in simple.columns, "simple GARCH must return g_true")
+
+    midas = mfgarch.simulate_mfgarch(n_days=150, K=5, low_freq=5, seed=42)
+    _check(len(midas) == 150, "simulate_mfgarch must return n_days rows")
+    for column in ("tau_true", "g_true", "period_start"):
+        _check(column in midas.columns, "simulate_mfgarch is missing %r" % column)
+    _check("tau" not in midas.columns,
+           "simulate_mfgarch must not emit the reserved column 'tau'")
+    _check(pd.api.types.is_datetime64_any_dtype(midas["date"]),
+           "simulated dates must be datetime")
+
+
+def test_validation():
+    """Validation helpers must accept good data and reject nonsense."""
+    from mfgarch.utils.validation import validate_data, validate_parameters
+
+    data = mfgarch.create_sample_data("with_covariate", n_obs=200, seed=42)
+    validate_data(data, "return", "covariate", "week")
+
+    validate_parameters({"alpha": 0.05, "beta": 0.90, "gamma": 0.05})
+
     try:
-        import mfgarch
-        print(f"✓ Package version: {mfgarch.__version__}")
-        print(f"✓ Available functions: {len(mfgarch.__all__)}")
-        return True
-    except Exception as e:
-        print(f"✗ Package import failed: {e}")
-        return False
+        validate_parameters({"alpha": 0.6, "beta": 0.6}, gamma=False)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("non-stationary parameters must be rejected")
+
+
+def test_estimation():
+    """A small end-to-end fit must produce a consistent model object."""
+    import warnings
+
+    sim = mfgarch.simulate_mfgarch(n_days=300, K=6, low_freq=5, seed=7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fit = mfgarch.fit_mfgarch(sim, y="return", x="covariate", K=6,
+                                  low_freq="period_start")
+
+    _check(np.isfinite(fit.llh), "log-likelihood must be finite")
+    _check(len(fit.tau) == len(sim), "tau must have one value per observation")
+    _check(np.all(fit.tau > 0), "tau must be positive")
+
+    # BIC = -2 * llh + k * log(n)
+    expected_bic = 2.0 * (-fit.llh) + len(fit.params) * np.log(len(fit.df_fitted))
+    _check(abs(fit.bic - expected_bic) < 1e-6, "BIC does not match its formula")
+
+    # The Gaussian likelihood can be recomputed from the fitted variances.
+    fitted_var = fit.df_fitted["fitted_var"].values
+    residuals = fit.df_fitted["return"].values - fit.params["mu"]
+    manual_llh = -0.5 * np.sum(
+        np.log(2 * np.pi) + np.log(fitted_var) + residuals ** 2 / fitted_var
+    )
+    _check(abs(manual_llh - fit.llh) < 1e-6,
+           "log-likelihood is inconsistent with df_fitted")
+
+    forecasts = fit.predict(horizon=5)
+    _check(len(forecasts) == 5, "predict must return one value per horizon")
+    _check(np.all(forecasts > 0), "variance forecasts must be positive")
+
+    summary = fit.summary()
+    _check(len(summary) == len(fit.params), "summary must list every parameter")
+    _check(np.all(np.isfinite(summary["Std_Error"])),
+           "standard errors must be finite")
 
 
 def run_quick_test():
-    """Run all quick tests"""
-    print("mfGARCH Python Package - Quick Test")
+    print("mfGARCH - quick test")
     print("=" * 50)
-    
+
     tests = [
-        test_imports,
-        test_package_structure,
-        test_data_creation,
-        test_weighting_functions,
-        test_simulation,
-        test_validation
+        ("imports", test_imports),
+        ("package structure", test_package_structure),
+        ("data creation", test_data_creation),
+        ("weighting functions", test_weighting_functions),
+        ("simulation", test_simulation),
+        ("validation", test_validation),
+        ("estimation", test_estimation),
     ]
-    
+
     passed = 0
-    total = len(tests)
-    
-    for test in tests:
+    for name, func in tests:
         try:
-            if test():
-                passed += 1
-        except Exception as e:
-            print(f"✗ Test failed with exception: {e}")
-    
-    print("\n" + "=" * 50)
-    print(f"Test Results: {passed}/{total} tests passed")
-    
-    if passed == total:
-        print("🎉 All tests passed! The package is working correctly.")
-        return True
-    else:
-        print("⚠️  Some tests failed. Check the output above for details.")
-        return False
+            func()
+        except Exception as exc:  # noqa: BLE001 - report and keep going
+            print("[FAIL] %-22s %s" % (name, exc))
+            traceback.print_exc()
+        else:
+            passed += 1
+            print("[ OK ] %s" % name)
+
+    print("=" * 50)
+    print("Result: %d/%d checks passed" % (passed, len(tests)))
+    return passed == len(tests)
 
 
 if __name__ == "__main__":
-    success = run_quick_test()
-    sys.exit(0 if success else 1) 
+    sys.exit(0 if run_quick_test() else 1)

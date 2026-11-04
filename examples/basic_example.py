@@ -1,201 +1,190 @@
 """
-Basic Example: GARCH-MIDAS Model Estimation
+Basic example: GARCH-MIDAS model estimation with the mfgarch package.
 
-This example demonstrates how to use the mfgarch package to estimate
-a basic GARCH-MIDAS model with sample data.
+The example has two parts:
+
+1. estimate a simple GARCH and a GARCH-MIDAS model on the bundled
+   ``financial`` sample and compare them;
+2. simulate a GARCH-MIDAS process and estimate the model back on the
+   simulated data (a closed loop that the test-suite also checks).
+
+Run it with::
+
+    python examples/basic_example.py
+
+Pass ``--no-plots`` to skip the figures (useful on a headless machine).
 """
 
+import os
+import sys
+
 import numpy as np
-import pandas as pd
+import matplotlib
+
+if "--no-plots" in sys.argv or not os.environ.get("DISPLAY"):
+    # A backend that can render without a display; plt.show() then does
+    # nothing and the figures are only saved when --save is given.
+    matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# Import mfgarch package
-import sys
-import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from mfgarch import fit_mfgarch, simulate_mfgarch
 from mfgarch.data import load_sample_data
 from mfgarch.utils.weighting import plot_weighting_scheme
 
 
-def main():
-    print("GARCH-MIDAS Basic Example")
-    print("=" * 40)
-    
-    # 1. Load sample data
-    print("\n1. Loading sample data...")
-    data = load_sample_data('financial')
-    print(f"Data shape: {data.shape}")
-    print(f"Date range: {data['date'].min()} to {data['date'].max()}")
-    print("\nFirst few rows:")
-    print(data.head())
-    
-    # 2. Data exploration
-    print("\n2. Data exploration...")
-    print(f"Return statistics:")
-    print(f"  Mean: {data['return'].mean():.4f}")
-    print(f"  Std:  {data['return'].std():.4f}")
-    print(f"  Skew: {data['return'].skew():.4f}")
-    print(f"  Kurt: {data['return'].kurtosis():.4f}")
-    
-    # Plot returns
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8))
-    
-    ax1.plot(data['date'], data['return'])
-    ax1.set_title('Daily Returns')
-    ax1.set_ylabel('Return (%)')
-    ax1.grid(True, alpha=0.3)
-    
-    ax2.plot(data['date'], data['nfci'])
-    ax2.set_title('NFCI (Weekly)')
-    ax2.set_xlabel('Date')
-    ax2.set_ylabel('NFCI')
-    ax2.grid(True, alpha=0.3)
-    
-    plt.tight_layout()
-    plt.show()
-    
-    # 3. Fit simple GARCH model (K=0)
-    print("\n3. Fitting simple GARCH model...")
-    model_garch = fit_mfgarch(
-        data=data,
-        y='return',
-        K=0,  # Simple GARCH
-        gamma=True
-    )
-    
-    print("Simple GARCH Results:")
-    print(model_garch)
-    
-    # 4. Fit GARCH-MIDAS model
-    print("\n4. Fitting GARCH-MIDAS model...")
-    model_midas = fit_mfgarch(
-        data=data,
-        y='return',
-        x='nfci',
-        low_freq='week',
-        K=12,  # 12 lags
+def load_data():
+    """Load the bundled financial sample and print a short summary."""
+    print("1. Loading the bundled financial sample")
+    data = load_sample_data("financial")
+    print("   rows: %d, columns: %s" % (len(data), ", ".join(data.columns)))
+    print("   date range: %s to %s"
+          % (data["date"].min().date(), data["date"].max().date()))
+
+    returns = data["return"]
+    print("   return mean %.4f, std %.4f, skew %.3f, kurtosis %.3f"
+          % (returns.mean(), returns.std(), returns.skew(), returns.kurtosis()))
+    print("   first rows:")
+    print(data.head().to_string(index=False))
+    return data
+
+
+def plot_data(data, path=None):
+    """Plot returns together with the macro covariate."""
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 7), sharex=True)
+    ax1.plot(data["date"], data["return"], linewidth=0.7)
+    ax1.set_title("Daily returns")
+    ax1.set_ylabel("Return")
+    ax1.grid(alpha=0.3)
+
+    ax2.plot(data["date"], data["nfci"], color="tab:orange", linewidth=0.9)
+    ax2.set_title("NFCI (monthly)")
+    ax2.set_ylabel("NFCI")
+    ax2.set_xlabel("Date")
+    ax2.grid(alpha=0.3)
+
+    fig.tight_layout()
+    if path:
+        fig.savefig(path, dpi=150)
+        print("   figure saved to %s" % path)
+    return fig
+
+
+def fit_models(data):
+    """Estimate a simple GARCH and a GARCH-MIDAS model."""
+    print("\n2. Simple GARCH (K=0)")
+    garch = fit_mfgarch(data, y="return", K=0, gamma=True)
+    print(garch)
+
+    print("\n3. GARCH-MIDAS with the NFCI covariate")
+    midas = fit_mfgarch(
+        data,
+        y="return",
+        x="nfci",
+        low_freq="month",  # K counts months, not days
+        K=12,              # one year of monthly lags
         gamma=True,
-        weighting='beta.restricted'
+        weighting="beta.restricted",
     )
-    
-    print("GARCH-MIDAS Results:")
-    print(model_midas)
-    
-    # 5. Compare models
-    print("\n5. Model comparison:")
-    print(f"Simple GARCH - Log-likelihood: {model_garch.llh:.4f}, BIC: {model_garch.bic:.4f}")
-    print(f"GARCH-MIDAS - Log-likelihood: {model_midas.llh:.4f}, BIC: {model_midas.bic:.4f}")
-    
-    if hasattr(model_midas, 'variance_ratio') and model_midas.variance_ratio:
-        print(f"Variance ratio: {model_midas.variance_ratio:.2f}%")
-    
-    # 6. Plot fitted components
-    print("\n6. Plotting fitted components...")
-    model_midas.plot()
-    
-    # 7. Plot weighting scheme
-    print("\n7. Plotting weighting scheme...")
-    if model_midas.K > 0:
-        w2 = model_midas.params.get('w2', 2.0)
-        plot_weighting_scheme(w1=1.0, w2=w2, K=model_midas.K)
-    
-    # 8. Generate forecasts
-    print("\n8. Generating forecasts...")
-    forecasts = model_midas.predict(horizon=10)
-    print(f"10-step ahead variance forecasts:")
-    for i, forecast in enumerate(forecasts, 1):
-        print(f"  Step {i}: {forecast:.6f}")
-    
-    # 9. Diagnostic plots
-    print("\n9. Model diagnostics...")
-    model_midas.diagnostic_plots()
-    
-    print("\nExample completed successfully!")
+    print(midas)
+    return garch, midas
+
+
+def compare_models(garch, midas):
+    """Print the information criteria of both models."""
+    print("\n4. Model comparison")
+    header = "%-14s %12s %12s %12s %12s" % ("model", "loglik", "AIC", "BIC", "k")
+    print(header)
+    print("-" * len(header))
+    for name, model in (("GARCH", garch), ("GARCH-MIDAS", midas)):
+        print("%-14s %12.3f %12.3f %12.3f %12d"
+              % (name, model.llh, model.aic(), model.bic, len(model.params)))
+
+    ratio = midas.variance_ratio
+    if ratio is not None and np.isfinite(ratio):
+        print("\n   variance ratio Var(tau)/Var(tau*g) = %.4f" % ratio)
+        print("   (how much of the variance comes from the long-term component)")
+
+    print("\n   estimated parameters:")
+    for name, value in midas.params.items():
+        print("   %-6s %10.5f" % (name, value))
+
+
+def plot_fit(midas, path=None):
+    """Plot the fitted variance components and the weighting scheme."""
+    midas.plot()
+    if path:
+        plt.gcf().savefig(path, dpi=150)
+        print("   fitted components saved to %s" % path)
+
+    w2 = midas.params.get("w2", 2.0)
+    plot_weighting_scheme(w1=1.0, w2=w2, K=midas.K)
+    print("   beta weights with w2=%.3f over K=%d lags" % (w2, midas.K))
+
+
+def forecast(midas, horizon=10):
+    """Print out-of-sample variance forecasts."""
+    print("\n6. Variance forecasts")
+    values = midas.predict(horizon=horizon)
+    for step, value in enumerate(values, start=1):
+        print("   horizon %2d: %.6f" % (step, value))
+    print("   last fitted variance: %.6f" % midas.df_fitted["fitted_var"].iloc[-1])
 
 
 def simulation_example():
-    """Demonstrate simulation functionality"""
-    print("\n" + "=" * 40)
-    print("SIMULATION EXAMPLE")
-    print("=" * 40)
-    
-    # Simulate GARCH-MIDAS data
-    print("\nSimulating GARCH-MIDAS data...")
-    sim_data = simulate_mfgarch(
-        n_days=1000,
-        mu=0.05,
-        alpha=0.06,
-        beta=0.92,
-        gamma=0.05,
-        m=0.0,
-        theta=0.1,
-        w2=3.0,
-        K=12,
-        psi=0.95,
-        sigma_psi=0.2,
-        low_freq=5,  # Weekly (5 days)
-        seed=42
-    )
-    
-    print(f"Simulated data shape: {sim_data.shape}")
-    print("\nFirst few rows:")
-    print(sim_data.head())
-    
-    # Plot simulated data
-    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
-    
-    axes[0, 0].plot(sim_data['return'])
-    axes[0, 0].set_title('Simulated Returns')
-    axes[0, 0].set_ylabel('Return')
-    axes[0, 0].grid(True, alpha=0.3)
-    
-    axes[0, 1].plot(sim_data['covariate'])
-    axes[0, 1].set_title('Simulated Covariate')
-    axes[0, 1].set_ylabel('Covariate')
-    axes[0, 1].grid(True, alpha=0.3)
-    
-    axes[1, 0].plot(sim_data['tau'])
-    axes[1, 0].set_title('Long-term Component (τ)')
-    axes[1, 0].set_ylabel('τ')
-    axes[1, 0].grid(True, alpha=0.3)
-    
-    axes[1, 1].plot(sim_data['g'])
-    axes[1, 1].set_title('Short-term Component (g)')
-    axes[1, 1].set_ylabel('g')
-    axes[1, 1].set_xlabel('Time')
-    axes[1, 1].grid(True, alpha=0.3)
-    
-    plt.tight_layout()
-    plt.show()
-    
-    # Estimate model on simulated data
-    print("\nEstimating model on simulated data...")
-    
-    # Prepare data for estimation
-    sim_data_est = sim_data.copy()
-    sim_data_est['date'] = pd.date_range(start='2020-01-01', periods=len(sim_data), freq='B')
-    sim_data_est['week'] = sim_data_est['date'] - pd.Timedelta(days=sim_data_est['date'].dt.dayofweek)
-    
-    try:
-        estimated_model = fit_mfgarch(
-            data=sim_data_est,
-            y='return',
-            x='covariate',
-            low_freq='week',
-            K=12,
-            gamma=True
-        )
-        
-        print("Estimation successful!")
-        print(estimated_model)
-        
-    except Exception as e:
-        print(f"Estimation failed: {str(e)}")
-        print("This is normal for simulated data - optimization can be challenging")
+    """Simulate a GARCH-MIDAS process and estimate it back."""
+    print("\n" + "=" * 60)
+    print("Simulation example")
+    print("=" * 60)
+
+    truth = dict(mu=0.02, alpha=0.06, beta=0.90, gamma=0.04,
+                 m=0.0, theta=0.60, w2=3.0, K=8, low_freq=5)
+    sim = simulate_mfgarch(n_days=2000, psi=0.90, sigma_psi=0.20, seed=42, **truth)
+    print("simulated rows: %d, columns: %s" % (len(sim), ", ".join(sim.columns)))
+
+    # The estimator derives tau and g itself, so only the observed columns
+    # are used.  ``period_start`` is the datetime label of each period.
+    fit = fit_mfgarch(sim, y="return", x="covariate", low_freq="period_start",
+                      K=truth["K"])
+    print(fit)
+
+    recovered = [(name, truth[name], fit.params[name])
+                 for name in ("alpha", "beta", "gamma")]
+    print("\n   parameter recovery (true vs estimated):")
+    for name, true_value, estimate in recovered:
+        print("   %-6s %8.4f %10.4f" % (name, true_value, estimate))
+
+    tau_true = sim["tau_true"].values
+    tau_hat = fit.tau
+    print("   corr(tau_true, tau_hat) = %.4f" % np.corrcoef(tau_true, tau_hat)[0, 1])
+    print("   note: theta and w2 are only weakly identified when the covariate")
+    print("   carries little signal; the fitted tau, which forecasts use, is")
+    print("   much more stable than the individual weights.")
+
+
+def main():
+    print("GARCH-MIDAS basic example")
+    print("=" * 60)
+    data = load_data()
+
+    plot_data(data)
+
+    garch, midas = fit_models(data)
+    compare_models(garch, midas)
+    plot_fit(midas)
+    forecast(midas, horizon=10)
+
+    print("\n7. Diagnostics")
+    midas.diagnostic_plots()
+    print("   diagnostic figure created")
+
+    simulation_example()
+
+    if matplotlib.get_backend().lower() != "agg":
+        plt.show()
+    print("\nExample finished.")
 
 
 if __name__ == "__main__":
     main()
-    simulation_example() 

@@ -139,3 +139,5 @@ Thumbs.db
 *.xlsx
 *.xls
 data/
+!mfgarch/data/
+!mfgarch/data/**

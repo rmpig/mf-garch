@@ -36,37 +36,72 @@ def prepare_data(data: pd.DataFrame,
     """
     # Make a copy to avoid modifying original data
     df = data.copy()
-    
+
     # Sort by date
     df = df.sort_values('date').reset_index(drop=True)
-    
-    # Ensure sufficient observations for lags
-    min_obs = max(K if K > 0 else 0, K_two if K_two else 0) + 50
-    if len(df) < min_obs:
-        raise ValueError(f"Insufficient observations. Need at least {min_obs}, got {len(df)}")
-    
+
+    if len(df) < 50:
+        raise ValueError(
+            "Insufficient observations. Need at least 50, got %d" % len(df)
+        )
+
     # Create low frequency grouping if needed
     if low_freq == "date":
         df[low_freq] = df['date']
-    
+
+    # A second covariate without an explicit frequency shares the first one.
+    # (Previously this silently produced low_freq_two=None and crashed later
+    # inside groupby.)
+    if x_two is not None and low_freq_two is None:
+        low_freq_two = low_freq
     if x_two is not None and low_freq_two == "date":
         df[low_freq_two] = df['date']
-    
-    # Validate that low frequency grouping is consistent
-    if K > 0 and x != "date":
-        _validate_low_freq_consistency(df, x, low_freq)
-    
+
+    # Validate that the grouping columns exist and are usable
+    if K > 0 and x is not None:
+        _validate_low_freq_column(df, low_freq, K, "low_freq")
+
     if x_two is not None and K_two and K_two > 0:
+        _validate_low_freq_column(df, low_freq_two, int(K_two), "low_freq_two")
         _validate_low_freq_consistency(df, x_two, low_freq_two)
-    
+
+    # Validate that low frequency grouping is consistent
+    if K > 0 and x is not None:
+        _validate_low_freq_consistency(df, x, low_freq)
+
     return df
+
+
+def _validate_low_freq_column(df: pd.DataFrame,
+                              low_freq: str,
+                              K: int,
+                              label: str = "low_freq") -> None:
+    """Validate the grouping column and that K is smaller than its length."""
+    if low_freq not in df.columns:
+        raise ValueError(
+            "Column '%s' (given as `%s`) is not present in the data."
+            % (low_freq, label)
+        )
+    if df[low_freq].isna().any():
+        raise ValueError("Column '%s' contains missing values." % low_freq)
+
+    n_periods = df[low_freq].nunique()
+    if n_periods <= K:
+        raise ValueError(
+            "K=%d lags require more than %d low-frequency periods in '%s', "
+            "but only %d were found. K counts low-frequency periods, not "
+            "high-frequency observations." % (K, K, low_freq, n_periods)
+        )
 
 
 def _validate_low_freq_consistency(df: pd.DataFrame,
                                  covariate: str,
                                  low_freq: str) -> None:
     """Validate that covariate is consistent within low frequency periods"""
-    grouped = df.groupby(low_freq)[covariate].nunique()
+    if low_freq not in df.columns:
+        raise ValueError(f"Column '{low_freq}' is not present in the data.")
+
+    grouped = df.groupby(low_freq, dropna=False)[covariate].nunique()
     if (grouped > 1).any():
         raise ValueError(f"Covariate '{covariate}' has multiple values within {low_freq} periods")
 
@@ -74,11 +109,15 @@ def _validate_low_freq_consistency(df: pd.DataFrame,
 def calculate_variance_ratio(df_fitted: pd.DataFrame,
                            var_ratio_freq: str) -> float:
     """
-    Calculate variance ratio between long-term and total variance
-    
+    Calculate the variance ratio of the long-term component.
+
+    The ratio is ``Var(tau) / Var(tau * g)``; it measures how much of the
+    variation of the fitted variance comes from the long-term component and
+    can exceed one when the short-term component is fairly stable.
+
     Parameters:
         df_fitted: DataFrame with fitted values
-        var_ratio_freq: Frequency for variance ratio calculation
+        var_ratio_freq: Frequency used to aggregate the fitted components
     
     Returns:
         Variance ratio
@@ -101,7 +140,7 @@ def calculate_variance_ratio(df_fitted: pd.DataFrame,
         var_total = np.var(df_agg['tau'] * df_agg['g'])
         
         if var_total > 0:
-            return var_tau / var_total * 100
+            return float(var_tau / var_total)
         else:
             return np.nan
             
@@ -219,7 +258,6 @@ def detect_structural_breaks(data: pd.Series,
         Dictionary with break test results
     """
     try:
-        from statsmodels.stats.diagnostic import breaks_cusumolsresid
         from statsmodels.tsa.stattools import adfuller
         
         # Simple implementation - can be expanded

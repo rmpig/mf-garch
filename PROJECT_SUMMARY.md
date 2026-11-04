@@ -1,244 +1,115 @@
-# mfGARCH Python Package - Project Summary
+# mfGARCH Python — 项目说明
 
-## 项目概述
+Python 版 GARCH-MIDAS（混合频率 GARCH）实现，参考 R 包
+[`mfGARCH`](https://cran.r-project.org/package=mfGARCH) 的模型设定与接口习惯。
 
-本项目成功创建了一个完整的Python版本的混合频率GARCH（GARCH-MIDAS）模型包，参考了R语言的mfGARCH包。该包实现了Engle, Ghysels, Sohn (2013)提出的GARCH-MIDAS模型，用于金融时间序列的波动率建模。
+本文档描述**当前代码实际实现的内容**，不包含规划中或未实现的功能。
 
-## 核心功能
-
-### 1. 模型估计
-- **fit_mfgarch()**: 核心估计函数，支持多种配置
-- **MFGARCHModel**: 估计结果的模型类，包含预测、诊断等方法
-- **MFGARCHOptimizer**: 优化器类，处理参数估计的数值优化
-
-### 2. 权重方案
-- **calculate_phi()**: 计算Beta权重方案
-- **calculate_tau()**: 计算长期成分τ_t
-- **plot_weighting_scheme()**: 可视化权重方案
-
-### 3. 模拟功能
-- **simulate_mfgarch()**: 模拟GARCH-MIDAS过程
-- **simulate_mfgarch_rv_dependent()**: 基于已实现波动率的模拟
-- **simulate_simple_garch()**: 简单GARCH模拟
-- **simulate_mfgarch_diffusion()**: 扩散近似模拟
-
-### 4. 数据处理
-- **load_sample_data()**: 加载示例数据
-- **create_sample_data()**: 创建各种类型的样本数据
-- **prepare_mixed_frequency_data()**: 混合频率数据预处理
-
-### 5. 工具函数
-- **validate_data()**: 数据验证
-- **validate_parameters()**: 参数验证
-- **calculate_variance_ratio()**: 方差比计算
-- **bootstrap_confidence_intervals()**: 自助法置信区间
-
-## 项目结构
+## 1. 项目结构
 
 ```
-mfgarch_python/
-├── mfgarch/                    # 主包目录
-│   ├── __init__.py            # 包初始化文件
-│   ├── core/                  # 核心估计功能
-│   │   ├── __init__.py
-│   │   ├── estimation.py      # 主估计函数
-│   │   ├── model.py          # 模型类
-│   │   └── optimizer.py      # 优化器
-│   ├── utils/                 # 工具函数
-│   │   ├── __init__.py
-│   │   ├── weighting.py      # 权重函数
-│   │   ├── validation.py     # 验证函数
-│   │   └── helpers.py        # 辅助函数
-│   ├── simulation/            # 模拟功能
-│   │   ├── __init__.py
-│   │   ├── simulate.py       # 主模拟函数
-│   │   └── diffusion.py      # 扩散模拟
-│   └── data/                  # 数据处理
-│       ├── __init__.py
-│       ├── loader.py         # 数据加载
-│       └── preprocessor.py   # 数据预处理
-├── examples/                  # 使用示例
-│   └── basic_example.py      # 基础示例
-├── tests/                     # 测试文件
-│   └── test_basic.py         # 基础测试
-├── docs/                      # 文档目录
-├── setup.py                   # 安装配置
-├── requirements.txt           # 依赖列表
-├── README.md                  # 项目说明
-├── INSTALL.md                 # 安装指南
-├── LICENSE                    # 许可证
-└── quick_test.py             # 快速测试脚本
+mf-GARCH-python-main/
+├── mfgarch/
+│   ├── __init__.py              # 公开 API（版本 0.2.0）
+│   ├── core/
+│   │   ├── estimation.py        # fit_mfgarch / fit_simple_garch：校验、优化、组装模型
+│   │   ├── model.py             # MFGARCHModel：结果、摘要、预测、绘图
+│   │   └── optimizer.py         # MFGARCHOptimizer：似然、优化、标准误
+│   ├── utils/
+│   │   ├── weighting.py         # Beta 权重、tau、权重绘图
+│   │   ├── validation.py        # 数据与参数校验
+│   │   └── helpers.py           # 数据准备、方差比、信息准则等
+│   ├── simulation/
+│   │   └── simulate.py          # simulate_mfgarch / simple_garch / rv_dependent / two_component
+│   └── data/
+│       └── loader.py            # create_sample_data / load_sample_data / list_datasets
+├── tests/test_basic.py          # 51 个单元测试
+├── examples/basic_example.py    # 端到端示例（真实数据 + 模拟闭环）
+├── quick_test.py                # 冒烟测试（7 项检查）
+├── pyproject.toml               # 打包元数据（setup.py 只是兼容垫片）
+├── requirements.txt             # 6 个运行时依赖
+├── README.md / INSTALL.md / LICENSE
 ```
 
-## 技术特点
+包内没有 `docs/`、`preprocessor.py`、`diffusion.py` 等历史遗留占位文件，也不依赖
+`numba`、`scikit-learn` 或 `arch`。
 
-### 1. 模型实现
-- 完整的GARCH-MIDAS模型实现
-- 支持Beta限制和非限制权重方案
-- 支持GJR-GARCH非对称效应
-- 支持Student-t分布创新
-- 支持多协变量（最多两个）
+## 2. 功能
 
-### 2. 数值优化
-- 基于scipy.optimize的稳健优化
-- 支持多起始值优化
-- 参数约束和边界处理
-- 稳健标准误计算
+### 估计
+- `fit_mfgarch(data, y, x=None, K=0, low_freq="date", ...)`
+  - 高斯或 Student-t 似然；
+  - GJR 非对称短期成分（`gamma=True`）或对称 GARCH；
+  - `beta.restricted` / `beta.unrestricted` 权重；
+  - 最多两个低频协变量（`x_two`、`K_two`、`low_freq_two`、`weighting_two`）；
+  - `control` 支持 `par.start`、`maxiter`、`n_starts`、`random_state`；
+  - `multi_start=True` 使用带种子的多起点优化，结果可复现。
+- `fit_simple_garch(...)`：`K=0` 的便捷封装。
+- 返回 `MFGARCHModel`：`params`、`tau`、`g`、`df_fitted`、`llh`、`bic`、
+  `variance_ratio`、`rob_std_err`、`opg_std_err`、`summary()`、`predict()`、
+  `residuals()`、`aic()`、`plot()`、`diagnostic_plots()`。
 
-### 3. 数据处理
-- 混合频率数据对齐
-- 数据验证和预处理
-- 缺失值处理
-- 异常值检测
+### 长期成分的语义（与 R 包一致）
+- `K` 按**低频周期**计数，不是按观测计数；`K` 必须小于样本中的周期数。
+- `tau` 在同一个低频周期内恒定。
+- 第 p 个周期的 `tau` 只使用**已完成的** p-1 … p-K 个周期的协变量，不使用当期的当期值，
+  因此不存在前视偏差。
+- 前 `K` 个周期的 `tau = exp(m)`（样本内无法构造更早的滞后）。
 
-### 4. 可视化
-- 模型成分可视化
-- 权重方案图形
-- 诊断图表
-- 残差分析
-
-## 主要依赖
-
-```
-numpy>=1.21.0      # 数值计算
-scipy>=1.7.0       # 科学计算和优化
-pandas>=1.3.0      # 数据处理
-matplotlib>=3.4.0  # 基础绘图
-seaborn>=0.11.0    # 统计绘图
-statsmodels>=0.13.0 # 统计模型
-arch>=5.0.0        # GARCH模型参考
-```
-
-## 使用示例
-
-### 基础估计
-```python
-from mfgarch import fit_mfgarch
-from mfgarch.data import load_sample_data
-
-# 加载数据
-data = load_sample_data('financial')
-
-# 估计GARCH-MIDAS模型
-model = fit_mfgarch(
-    data=data,
-    y='return',
-    x='nfci',
-    low_freq='week',
-    K=12,
-    gamma=True
-)
-
-# 查看结果
-print(model)
-model.plot()
-```
+### 推断
+- 标准误：HAC（Newey-West，Bartlett 核，`lag = floor(4*(n/100)^(2/9))`）
+  sandwich 估计 `A^{-1} B A^{-1}`，以及 OPG 估计 `(S'S)^{-1}`；
+- Hessian 与得分矩阵都用中心差分，步长 `1e-5 * max(1, |x|)`；
+- Hessian 非正定时使用伪逆并发出警告；
+- `BIC = -2*llh + k*log(n)`，`AIC = -2*llh + 2k`。
 
 ### 模拟
-```python
-from mfgarch import simulate_mfgarch
+- `simulate_mfgarch`：AR(1) 协变量 → Beta 权重 → 长期成分 → GJR-GARCH → 收益率，
+  输出 `date`、`return`、`covariate`、`period_start`、`tau_true`、`g_true`。
+- `simulate_simple_garch`：输出 `date`、`return`、`g_true`。
+- `simulate_mfgarch_rv_dependent`：协变量来自已实现波动率。
+- `simulate_two_component_model`：两个不同频率的长期成分，额外输出 `period_start_two`。
+- 所有模拟函数接受 `seed`，结果可复现；输出可直接传给 `fit_mfgarch`
+  （估计器自己计算 `tau`/`g`，数据中不得包含这些保留列）。
 
-# 模拟GARCH-MIDAS数据
-sim_data = simulate_mfgarch(
-    n_days=1000,
-    alpha=0.06,
-    beta=0.92,
-    gamma=0.05,
-    K=12,
-    seed=42
-)
+### 数据
+- `create_sample_data(kind, n_obs, seed)`：`basic`、`with_covariate`、`financial`、
+  `two_component` 四种确定性样本。
+- `load_sample_data(kind, n_obs=None, seed=2013)`：默认 `financial`（2000 行，
+  `date`/`return`/`nfci`/`month`）。
+- `two_component` 需要 `n_obs >= 600`（`low_freq_two=66` 且 `K_two=4`，周期数必须大于 K）。
+
+## 3. 与 R 包的主要差异
+
+| 项目 | R `mfGARCH` | 本项目 |
+| --- | --- | --- |
+| 标准误 | sandwich/HAC + OPG | 相同（两套都返回） |
+| 权重方案 | Beta 限制/非限制 | 相同 |
+| 双协变量 | 支持 | 支持（对数尺度相加） |
+| 季节性 | `tau.forecast` 等辅助接口 | 未实现 |
+| 多元/两成分估计 | 部分支持 | 仅支持模拟两成分，估计为单一长期成分 |
+
+## 4. 已知限制
+
+- 当协变量信号很弱时，`theta` 与 `w2` 近乎不可识别：不同的 `(theta, w2)` 组合可以给出
+  几乎相同的 `tau`。此时 `theta` 可能顶到边界，但拟合出的 `tau` 仍然稳定。
+- Student-t 的 `nu` 上界为 50，实际数据中经常顶在上界（说明尾部接近正态）。
+- 不支持季节性、多元模型或两成分的联合估计。
+- 似然计算是纯 Python 循环，`n=3000` 时一次拟合在数秒量级；未使用 numba。
+
+## 5. 验证
+
+```bash
+python -m unittest discover -s tests -v   # 51 tests, OK
+python quick_test.py                      # 7/7 checks passed
+python examples/basic_example.py --no-plots
 ```
 
-### 权重方案
-```python
-from mfgarch.utils.weighting import plot_weighting_scheme
+测试覆盖：权重函数、`tau` 的低频语义与因果性、数据加载与校验、模拟、估计、
+手工似然一致性、BIC 公式、预测递推一致性、两套标准误、尺度等变性、错误路径。
 
-# 绘制权重方案
-plot_weighting_scheme(w1=1.0, w2=3.0, K=12)
-```
+## 6. 参考
 
-## 测试和验证
-
-### 自动化测试
-- 完整的单元测试套件
-- 集成测试
-- 快速测试脚本
-- 持续集成支持
-
-### 测试覆盖
-- 数据加载和处理
-- 权重函数计算
-- 模拟功能
-- 验证函数
-- 完整工作流程
-
-## 性能优化
-
-### 数值稳定性
-- 参数边界约束
-- 数值精度控制
-- 异常处理机制
-- 收敛性检查
-
-### 计算效率
-- 向量化计算
-- 稀疏矩阵支持
-- 内存优化
-- 可选numba加速
-
-## 扩展性
-
-### 模块化设计
-- 清晰的模块分离
-- 标准化接口
-- 易于扩展的架构
-- 插件式组件
-
-### 未来发展
-- 更多权重方案
-- 多元GARCH-MIDAS
-- 实时估计
-- GPU加速支持
-
-## 文档和支持
-
-### 完整文档
-- API文档（docstrings）
-- 使用指南
-- 安装说明
-- 示例代码
-
-### 用户支持
-- 详细的错误信息
-- 参数验证
-- 使用建议
-- 故障排除指南
-
-## 质量保证
-
-### 代码质量
-- PEP 8代码风格
-- 类型提示
-- 全面的文档字符串
-- 错误处理
-
-### 可靠性
-- 全面的测试覆盖
-- 边界条件测试
-- 数值精度验证
-- 回归测试
-
-## 项目成果
-
-1. **完整实现**: 成功实现了R包mfGARCH的核心功能
-2. **Python生态**: 与Python科学计算生态系统无缝集成
-3. **用户友好**: 提供直观的API和丰富的文档
-4. **可扩展性**: 模块化设计便于未来扩展
-5. **性能优化**: 针对大数据集进行了优化
-6. **测试完备**: 全面的测试确保代码质量
-
-## 总结
-
-本项目成功创建了一个功能完整、性能优良的Python版GARCH-MIDAS包。该包不仅实现了原R包的核心功能，还在用户体验、代码质量和扩展性方面进行了优化。通过模块化设计和完善的测试，该包为Python用户提供了一个可靠的混合频率GARCH建模工具。
-
-项目已准备就绪，可以立即使用或进一步开发。所有组件都经过测试验证，文档完善，为用户提供了从安装到高级使用的全方位支持。 
+- Engle, Ghysels & Sohn (2013), *Stock market volatility and macroeconomic
+  fundamentals*, REStat 95(3).
+- Conrad & Kleen (2020), *Two are better than one*, JAE 35(1).
